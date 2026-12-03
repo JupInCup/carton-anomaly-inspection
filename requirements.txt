@@ -1,0 +1,19 @@
+# Runtime deps (tested in conda env master-proj-py312, Python 3.12)
+# Install torch/torchvision first from the CUDA index, e.g.:
+#   pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
+torch>=2.4.0
+torchvision
+transformers==4.57.3
+accelerate>=0.30.0      # device_map="auto" in scripts/inference.py
+qwen_vl_utils
+numpy
+Pillow
+opencv-python           # scripts/template_crop.py
+scipy                   # anomaly_clip_program post-processing
+matplotlib              # anomaly_clip_program visualization
+tqdm
+ftfy                    # AnomalyCLIP tokenizer
+regex                   # AnomalyCLIP tokenizer
+thop                    # imported at top level by AnomalyCLIP_lib/AnomalyCLIP.py
+packaging
+# Optional (not required): flash-attn (faster VLM attention), timm (extra transforms)

@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>template_crop.py summary</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;line-height:1.55;color:#1f2933}
+  h1{margin-bottom:.2rem} h2{margin-top:2rem;border-bottom:1px solid #d5dbe1;padding-bottom:.25rem}
+  .sub{color:#667}
+  code,pre{background:#f1f4f7;border-radius:4px;font-size:.92em}
+  code{padding:.1em .35em} pre{padding:.8rem;overflow-x:auto}
+  table{border-collapse:collapse;width:100%} th,td{border:1px solid #d5dbe1;padding:.4rem .6rem;text-align:left;vertical-align:top}
+  th{background:#f1f4f7}
+  .flow{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:1rem 0}
+  .step{background:#e8f0fe;border:1px solid #9bb8ee;border-radius:6px;padding:.5rem .7rem;font-size:.9em}
+  .arrow{color:#889}
+  .warn{background:#fff6e0;border-left:4px solid #e0a800;padding:.6rem .9rem}
+</style>
+</head>
+<body>
+<h1>template_crop.py</h1>
+<div class="sub">Template-matching crop tool &middot; <code>pre_processing/template_crop.py</code> &middot; extracted from <code>pre_image.ipynb</code> (cells 9&ndash;10)</div>
+
+<h2>Purpose</h2>
+<p>Find where a known template (a "good" reference image) appears inside target images, then crop the matched region (with padding) so later steps get consistently aligned inputs.</p>
+
+<h2>Pipeline</h2>
+<div class="flow">
+  <div class="step">Load template<br>(gray)</div><span class="arrow">&rarr;</span>
+  <div class="step">Load target<br>(RGB + gray)</div><span class="arrow">&rarr;</span>
+  <div class="step"><code>matchTemplate</code><br>+ <code>minMaxLoc</code></div><span class="arrow">&rarr;</span>
+  <div class="step">Pad box<br>&amp; clamp</div><span class="arrow">&rarr;</span>
+  <div class="step">Crop RGB</div><span class="arrow">&rarr;</span>
+  <div class="step">Save <code>_crop</code></div>
+</div>
+<p>For <code>TM_SQDIFF</code> / <code>TM_SQDIFF_NORMED</code> the best match is the response-map <b>minimum</b>; for the other four methods it is the <b>maximum</b>.</p>
+
+<h2>CLI</h2>
+<pre>python pre_processing/template_crop.py --target-input dataset/25ex/good
+python pre_processing/template_crop.py --pre-process-template t.jpg \
+    --target-input a.jpg dir/ --pre-process-method TM_CCOEFF_NORMED \
+    --output-dir out/ --padding 10 10 0 0</pre>
+<table>
+<tr><th>Flag</th><th>Default</th><th>Meaning</th></tr>
+<tr><td><code>--pre-process-template</code></td><td>first image in <code>dataset/25ex/good</code></td><td>Template image</td></tr>
+<tr><td><code>--target-input</code></td><td>required</td><td>Files and/or directories (<code>nargs="+"</code>)</td></tr>
+<tr><td><code>--pre-process-method</code></td><td><code>TM_CCOEFF</code></td><td>One of the 6 notebook methods</td></tr>
+<tr><td><code>--output-dir</code></td><td><code>pre_processing/output</code></td><td>Where crops go</td></tr>
+<tr><td><code>--padding L T R B</code></td><td><code>10 10 0 0</code></td><td>Pixels added around the match</td></tr>
+</table>
+<p>Exit <code>0</code> on success; <code>1</code> with a stderr message on missing/invalid path, empty directory, undecodable image, template larger than target, or no finite match.</p>
+
+<h2>Code structure</h2>
+<table>
+<tr><th>Concern</th><th>Pieces</th></tr>
+<tr><td>Constants</td><td><code>TEMPLATE_METHODS</code>, <code>DEFAULT_PADDING</code>, <code>DEFAULT_METHOD</code>, <code>MIN_IS_BEST</code></td></tr>
+<tr><td>Matching</td><td><code>match_template()</code> &rarr; <code>MatchResult(top_left, size, score)</code></td></tr>
+<tr><td>Cropping</td><td><code>padded_box()</code>, <code>crop_padded()</code>, registry <code>CROP_STRATEGIES</code></td></tr>
+<tr><td>I/O</td><td><code>find_default_template()</code>, <code>read_image()</code>, <code>write_image()</code>, <code>collect_targets()</code></td></tr>
+<tr><td>Orchestration</td><td><code>crop_target()</code>, <code>main()</code></td></tr>
+<tr><td>CLI</td><td><code>build_parser()</code></td></tr>
+<tr><td>Errors</td><td><code>TemplateCropError</code> (caught in <code>main</code> &rarr; exit 1)</td></tr>
+</table>
+
+<h2>How to extend</h2>
+<ul>
+  <li><b>New crop strategy:</b> write <code>fn(image, match, padding)</code>, register in <code>CROP_STRATEGIES</code>.</li>
+  <li><b>New matching method:</b> add the OpenCV name to <code>TEMPLATE_METHODS</code> (and <code>MIN_IS_BEST</code> if lower is better).</li>
+</ul>
+
+<h2>Differences from the notebook</h2>
+<ul>
+  <li>Right/bottom clamping now uses the correct axes (notebook swapped <code>shape[0]</code>/<code>shape[1]</code>).</li>
+  <li>Template comes from <code>--pre-process-template</code>; the notebook used the target as its own template.</li>
+  <li>Reads via <code>imdecode</code> (works with non-ASCII Windows paths).</li>
+</ul>
+
+<h2>Limitations</h2>
+<div class="warn">
+  Single best match per target; no scale or rotation invariance; JPEG outputs are re-encoded (lossy); no CLI flag to choose a crop strategy yet. Only tested so far with the template equal to the target (<code>C2__132.jpg</code>), which yields a full-image crop.
+</div>
+</body>
+</html>

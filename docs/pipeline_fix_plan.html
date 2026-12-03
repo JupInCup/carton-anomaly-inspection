@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Defect Pipeline Fix Plan</title>
+<style>
+  :root { --bg:#fafaf8; --fg:#1d1d1b; --muted:#66665f; --card:#fff; --line:#dcdcd4; --accent:#1a5fb4; --code:#f0efe9; --warn:#b45309; --ok:#15803d; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161615; --fg:#ecece8; --muted:#a0a09a; --card:#1f1f1d; --line:#3a3a36; --accent:#7db3ff; --code:#272724; --warn:#f0a050; --ok:#5fd08a; }
+  }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.6 system-ui,-apple-system,Segoe UI,sans-serif; }
+  main { max-width:860px; margin:0 auto; padding:32px 16px 64px; }
+  h1 { font-size:1.7rem; margin:0 0 4px; }
+  h2 { font-size:1.2rem; margin:36px 0 10px; border-bottom:1px solid var(--line); padding-bottom:6px; }
+  h3 { font-size:1rem; margin:18px 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 16px; }
+  code, pre { font-family:ui-monospace,Consolas,monospace; font-size:.88em; background:var(--code); border-radius:4px; }
+  code { padding:1px 5px; }
+  pre { padding:12px; overflow-x:auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 18px; margin:12px 0; }
+  .tag { display:inline-block; font-size:.75rem; padding:1px 8px; border-radius:99px; border:1px solid var(--line); color:var(--muted); margin-right:6px; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); }
+  table { border-collapse:collapse; width:100%; font-size:.92rem; display:block; overflow-x:auto; }
+  th, td { border:1px solid var(--line); padding:6px 10px; text-align:left; vertical-align:top; }
+  th { background:var(--code); }
+  ol li, ul li { margin:4px 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>Defect Pipeline: Candidate Folder Mismatch</h1>
+<p class="sub">Root cause, fix plan, and session state for <code>scripts/run_defect_pipeline.py</code> · written 2026-12-01 · status: <span class="warn">plan awaiting approval, nothing implemented yet</span></p>
+
+<h2>1. Problem</h2>
+<div class="card">
+<p>Running <code>scripts/run_defect_pipeline.py</code> finds no candidates (or the wrong folder), although the crops exist on disk. The wrapper looks in
+<code>results/test/segmented_defects_retangle/C2__132/</code>, but the real folder is
+<code>results/test/segmented_defects_retangle/<b>0000_</b>C2__132/</code>.</p>
+</div>
+
+<h2>2. Root cause</h2>
+<div class="card">
+<p>File: <code>anomaly_clip_program/pipeline/input_loading.py:38</code></p>
+<pre>return [ImageRecord(i, p, f"{i:04d}_{safe_stem(p)}") for i, p in enumerate(paths)]</pre>
+<p>Each input image gets a unique <b>key</b> = <code>&lt;index:04d&gt;_&lt;safe stem&gt;</code>. The index prevents output collisions when a folder holds same-named files in different subfolders, or when <code>safe_stem()</code> collapses names. Every exporter in <code>pipeline/exporters.py</code> uses <code>record.key</code> as the folder or file name:</p>
+<table>
+<tr><th>Output</th><th>Example</th></tr>
+<tr><td><code>segmented_defects_retangle/</code></td><td><code>0000_C2__132/defect_001.png</code></td></tr>
+<tr><td><code>segmented_defects_byShape/</code></td><td><code>0000_C2__132/defect_001.png</code></td></tr>
+<tr><td><code>segmentation_masks/</code></td><td><code>0000_C2__132_heatmap.png</code></td></tr>
+<tr><td><code>per_image/</code>, <code>all_comparisons/</code></td><td><code>0000_C2__132.npz / .png</code></td></tr>
+</table>
+<p>So <code>byShape</code> is not a special case: all folders share the prefixed key.</p>
+<p><b>Conclusion:</b> <code>run.py</code> is behaving as designed. The bug is in my wrapper, which assumed the folder name equals <code>target.stem</code>. The existing <code>results/test</code> data is correct and needs no repair.</p>
+</div>
+
+<h2>3. Manifest files already written by run.py</h2>
+<div class="card">
+<p><code>results/test/defect_crops.csv</code> (UTF-8 with BOM, so read with <code>utf-8-sig</code>) maps each crop back to its source image:</p>
+<pre>image,key,defect_id,heatmap_area_px,mean_heatmap_score,max_heatmap_score,
+x_min,y_min,x_max_exclusive,y_max_exclusive,rectangle_file,shape_file
+dataset\25ex\good\C2__132.jpg,0000_C2__132,1,1331,0.7586,0.9398,928,762,1123,893,
+  segmented_defects_retangle/0000_C2__132/defect_001.png,segmented_defects_byShape/...</pre>
+<p><code>image_scores.csv</code> also has <code>image</code> and <code>key</code>. Paths in <code>rectangle_file</code> / <code>shape_file</code> are relative to the results dir. The <code>image</code> column holds the path as given at run time (relative, Windows separators).</p>
+</div>
+
+<h2>4. Options considered</h2>
+<table>
+<tr><th>Option</th><th>Verdict</th></tr>
+<tr><td><b>A. Wrapper reads <code>defect_crops.csv</code></b> (matches target to <code>key</code>, uses <code>rectangle_file</code>)</td><td class="ok"><b>Recommended.</b> Robust, no change to <code>run.py</code>, carries defect metadata for free.</td></tr>
+<tr><td>B. Wrapper globs <code>*_&lt;stem&gt;</code></td><td>Fragile (ambiguous with stale runs); use only as fallback.</td></tr>
+<tr><td>C. Change <code>run.py</code> to drop the index for single-file input</td><td class="warn">Avoid. Changes naming for all consumers; collisions possible in folder mode.</td></tr>
+</table>
+
+<h2>5. Fix plan (steps 1–4 and 6 proposed; step 5 optional)</h2>
+<ol>
+<li><b>Use the CSV as source of truth.</b> After segmentation, read <code>&lt;results-dir&gt;/defect_crops.csv</code>. Keep rows whose <code>image</code> resolves to the target path (fall back to stem match). Use each row's <code>rectangle_file</code> as a candidate. Store <code>defect_id</code>, area, mean/max heatmap score and bbox in the JSON summary beside the classification.</li>
+<li><b>Fallbacks.</b> If the CSV is missing or has no match: look up <code>key</code> in <code>image_scores.csv</code>; last resort, glob <code>segmented_defects_retangle/*_&lt;stem&gt;/</code>. Log clearly which method found the candidates.</li>
+<li><b>Avoid stale results.</b> Default to a fresh folder per run, e.g. <code>results/pipeline/&lt;stem&gt;_&lt;timestamp&gt;/</code>. Keep <code>--results-dir</code> as override (and for <code>--skip-segmentation</code> reuse).</li>
+<li><b>Refactor for maintainability.</b> Split into <code>run_segmentation()</code>, <code>load_candidates()</code> → <code>Candidate</code> dataclass, <code>classify_candidate()</code> → <code>Result</code> dataclass, <code>write_summary()</code>. Optional flags: <code>--crop-type rectangle|shape</code>, minimum-area filter. This makes folder-of-images input a small later change.</li>
+<li><b>(Optional) Speed.</b> <code>scripts/inference.py</code> reloads the 'AD-Copilot' model for every candidate. Allow multiple <code>--bad_image</code> values or an importable function so the model loads once. Edits an existing script, so only if approved.</li>
+<li><b>Test.</b> Dry-run with <code>--skip-segmentation --results-dir results/test</code> against the existing <code>0000_C2__132</code> data (expect 2 candidates). Then one real run on <code>dataset/25ex/good/C2__132.jpg</code> with a separate good reference image.</li>
+</ol>
+
+<h2>6. Open decisions for you</h2>
+<ul>
+<li>Approve steps 1–4 and 6?</li>
+<li>Include step 5 (single model load in <code>inference.py</code>)?</li>
+<li>Which image should be the <code>--good-image</code> reference? (The sample target <code>dataset/25ex/good/C2__132.jpg</code> is itself in a <code>good</code> folder, so a different reference is needed for a meaningful test.)</li>
+<li>Per-run output folder vs keeping the shared <code>results/test</code>?</li>
+</ul>
+
+<h2>7. Session state / context for next session</h2>
+<div class="card">
+<h3>Project layout facts</h3>
+<ul>
+<li>Root: <code>D:\Work\Master_Degree\Master_project\project\demo\AnomalyCLIP_with_ADco</code> (not a git repo).</li>
+<li>Segmentation: <code>anomaly_clip_program/run.py</code> (not under <code>scripts/</code>). Args: <code>-i/--input</code>, <code>-o/--output</code> (default <code>results/test</code>, relative to the cwd), <code>--relative-to-script</code>, <code>--threshold</code>, <code>--min-area</code>, <code>--padding</code>, <code>--device</code>, etc.</li>
+<li>Candidate folder name uses the historical misspelling <code>segmented_defects_retangle</code> (<code>exporters.py:25</code>); crops named <code>defect_NNN.png</code> (<code>exporters.py:155</code>).</li>
+<li>Classification: <code>scripts/inference.py</code> with <code>--model_path --good_image --bad_image --prompt --max_new_tokens --image_max_edge --device</code>; prints <code>Output: &lt;answer&gt;</code>.</li>
+<li>Wrapper written: <code>scripts/run_defect_pipeline.py</code> (flags <code>--target-image --good-image --results-dir --summary --model-path --prompt --python --skip-segmentation --dry-run --verbose</code>). Candidate lookup is the buggy part.</li>
+</ul>
+<h3>Conda environments</h3>
+<ul>
+<li><code>master-proj-py312</code> (Python 3.12.13) was synced to <code>ad-copilot</code> (Python 3.10.22): installed <code>accelerate 1.15.0, av 17.1.0, qwen-vl-utils 0.0.14</code>; set <code>transformers 4.57.3, huggingface-hub 0.36.2, tokenizers 0.22.2, numpy 2.2.6</code> plus minor packages. <code>torch 2.6.0+cu124</code> / <code>torchvision 0.21.0+cu124</code> were already identical, CUDA works.</li>
+<li>Known leftover conflict: <code>gradio 6.29.1</code> and <code>gradio-client</code> want <code>huggingface-hub &gt;= 1.16</code> (not used by the pipeline).</li>
+<li>Rollback files in <code>backups/</code>: <code>master-proj-py312-pip-freeze.txt</code>, <code>master-proj-py312-conda-explicit.txt</code>, <code>master-proj-py312-env.yml</code>; also <code>sync-requirements.txt</code> and <code>_ref-pip-freeze.txt</code> (the reference freeze, deletable).</li>
+</ul>
+<h3>Rollback commands</h3>
+<pre>conda run -n master-proj-py312 python -m pip install -r backups/master-proj-py312-pip-freeze.txt
+conda run -n master-proj-py312 python -m pip uninstall -y accelerate av qwen-vl-utils
+# if pip chokes on file:/// lines, reinstall only the changed pins:
+conda run -n master-proj-py312 python -m pip install transformers==5.18.0 huggingface-hub==1.33.0 tokenizers==0.23.2 numpy==2.4.4 pillow==12.2.0 certifi==2026.6.17 charset-normalizer==3.4.9 filelock==3.29.0 fsspec==2026.4.0 idna==3.18 MarkupSafe==3.0.3 networkx==3.6.1 packaging==26.0 urllib3==2.7.0
+# full rebuild:
+conda env create -n master-proj-py312-restored -f backups/master-proj-py312-env.yml</pre>
+<h3>Not yet verified</h3>
+<ul>
+<li>The full pipeline has never run end to end (only <code>--dry-run</code> and import checks).</li>
+<li><code>ad-copilot</code> was never modified.</li>
+</ul>
+</div>
+</main>
+</body>
+</html>

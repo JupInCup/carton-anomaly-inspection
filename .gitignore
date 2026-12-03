@@ -1,0 +1,46 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---- Virtual environments ----
+.venv/
+venv/
+env/
+
+# ---- Generated outputs (reproducible by running the pipeline) ----
+results/
+anomaly_clip_program/results/
+pre_processing/output/
+
+# ---- Downloaded model caches / large weights (891 MB cache) ----
+anomalyclip_runall/model_cache/
+.cache/
+huggingface/
+*.safetensors
+*.bin
+*.ckpt
+# The small AnomalyCLIP prompt checkpoint (~22 MB) is needed to run the demo, so keep it.
+*.pth
+!anomaly_clip_program/checkpoints/**/*.pth
+
+# ---- Local environment snapshots / tool state ----
+backups/
+.claude/
+.vscode/
+.idea/
+
+# ---- Secrets ----
+.env
+.env.*
+*.key
+*.pem
+
+# ---- OS junk ----
+.DS_Store
+Thumbs.db
+desktop.ini

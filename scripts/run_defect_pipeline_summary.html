@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>run_defect_pipeline.py — Summary</title>
+<style>
+  :root { --bg:#f7f7f5; --fg:#1d1d1b; --muted:#5f5f5a; --card:#fff; --line:#dcdcd6; --accent:#1f5fbf; --ok:#1f7a3d; --bad:#b3261e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161615; --fg:#ececea; --muted:#a3a39d; --card:#1f1f1d; --line:#33332f; --accent:#7aa7f0; --ok:#6cc58a; --bad:#f08a82; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 920px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 1.7rem; margin: 0 0 4px; }
+  h2 { font-size: 1.2rem; margin: 40px 0 12px; }
+  p.lead { color: var(--muted); margin-top: 0; }
+  code { font: 0.9em ui-monospace, Consolas, monospace; background: color-mix(in srgb, var(--fg) 8%, transparent); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; overflow-x: auto; font: 0.85rem/1.5 ui-monospace, Consolas, monospace; }
+  pre code { background: none; padding: 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+  .flow { display: grid; gap: 0; }
+  .step { display: grid; grid-template-columns: 36px 1fr; gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); }
+  .step:first-child { border-top: 0; }
+  .num { width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 600; }
+  .step h3 { margin: 0 0 2px; font-size: 1rem; }
+  .step p { margin: 0; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 0.92rem; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: color-mix(in srgb, var(--fg) 5%, transparent); font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  .diagram { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: center; }
+  .box { border: 1.5px solid var(--accent); border-radius: 8px; padding: 8px 12px; background: var(--card); text-align: center; font-size: 0.88rem; }
+  .box small { display: block; color: var(--muted); }
+  .arrow { color: var(--muted); font-size: 1.3rem; }
+  .warn li { margin-bottom: 8px; }
+  .tag { display:inline-block; font-size:0.75rem; padding:1px 8px; border-radius:99px; border:1px solid var(--line); color:var(--muted); }
+  .yes { color: var(--ok); } .no { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>run_defect_pipeline.py</h1>
+<p class="lead">One command that finds suspicious regions in an image with <b>AnomalyCLIP</b>, then asks the <b>AD-Copilot</b> vision-language model whether each region is really a defect.</p>
+
+<h2>Quick start</h2>
+<div class="card">
+<ol style="margin:0;padding-left:20px">
+  <li><b>Environment</b> (Python 3.12, CUDA GPU recommended) (This project run on GPU RTX3050):
+<pre><code>conda activate master-proj-py312
+pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
+pip install -r requirements.txt</code></pre></li>
+  <li><b>Checkpoint:</b> make sure the AnomalyCLIP weights exist at <code>anomaly_clip_program/checkpoints/9_12_4_multiscale/epoch_15.pth</code> (path set in <code>anomaly_clip_program/configuration.py</code>). The AD-Copilot weights download from Hugging Face on first run.</li>
+  <li><b>Preview without running anything:</b> add <code>--dry-run</code> to print every command.</li>
+  <li><b>Run</b> from the project root (<code>AnomalyCLIP_with_ADco/</code>):
+<pre><code>python scripts/run_defect_pipeline.py     --target-input dataset/25ex/test     --good-image   dataset/25ex/good/C2__132.jpg     --prompt "Is this a defect of carton"</code></pre></li>
+  <li><b>Look at the results:</b> <code>results/test/defect_overlays/</code> (red boxes), <code>results/test/pipeline_summary_*.json</code> (answers), <code>results/test/pre_image/</code> (crops).</li>
+</ol>
+</div>
+
+<h2>Pipeline at a glance</h2>
+<div class="card">
+  <div class="diagram">
+    <div class="box">Test image(s)<small>--target-input</small></div>
+    <span class="arrow">→</span>
+    <div class="box">0. Template crop<small>scripts/template_crop.py</small></div>
+    <span class="arrow">→</span>
+    <div class="box">1. Segmentation<small>anomaly_clip_program/run.py</small></div>
+    <span class="arrow">→</span>
+    <div class="box">Candidate crops<small>defect_001.png …</small></div>
+    <span class="arrow">→</span>
+    <div class="box">2. Classification<small>scripts/inference.py</small></div>
+    <span class="arrow">→</span>
+    <div class="box">3. Overlay + JSON<small>red boxes on "Yes"</small></div>
+  </div>
+  <p style="text-align:center;margin:12px 0 0;color:var(--muted);font-size:.9rem">The known-good reference image (<code>--good-image</code>) is fed to step 2 alongside every crop, and is also the <b>template</b> that step 0 searches for in each test image.</p>
+</div>
+<p>The script loads no model itself — it launches the three scripts as subprocesses and merges their outputs.</p>
+
+<h2>What happens when you run it</h2>
+<div class="card flow">
+  <div class="step"><div class="num">0</div><div>
+    <h3>Template crop</h3>
+    <p>Runs <code>template_crop.py</code> once for all targets: finds <code>--good-image</code> inside each test image (<code>--pre-process-method</code>), pads the box (<code>--padding</code>) and saves <code>&lt;output-dir&gt;/&lt;stem&gt;_crop&lt;ext&gt;</code>. Everything below runs <b>per cropped image</b>, so boxes are in crop coordinates. A failed match aborts the run.</p></div></div>
+  <div class="step"><div class="num">1</div><div>
+    <h3>Segment</h3>
+    <p>Runs <code>run.py --input &lt;cropped image&gt; --output &lt;results-dir&gt;</code>. It produces the anomaly heatmap, masks, cropped candidate regions and <code>defect_crops.csv</code> (bounding boxes).</p></div></div>
+  <div class="step"><div class="num">2</div><div>
+    <h3>Collect candidates</h3>
+    <p>Lists images in <code>segmented_defects_retangle/&lt;crop stem&gt;/</code>. None found → prints a note and writes a summary with empty results.</p></div></div>
+  <div class="step"><div class="num">3</div><div>
+    <h3>Classify (single model load)</h3>
+    <p>Calls <code>inference.py</code> once with all crops. AD-Copilot compares each crop to the good image and answers the prompt in free text.</p></div></div>
+  <div class="step"><div class="num">4</div><div>
+    <h3>Draw overlay</h3>
+    <p>Answers starting with <span class="yes"><b>"Yes"</b></span> are confirmed defects. Their boxes (from the CSV) are drawn in red with <code>#id</code> labels on the cropped image.</p></div></div>
+  <div class="step"><div class="num">5</div><div>
+    <h3>Write summary</h3>
+    <p>Saves <code>pipeline_summary_&lt;crop stem&gt;.json</code> and prints <code>Done: X/N candidates classified, Y failed.</code></p></div></div>
+</div>
+
+<h2>Project layout</h2>
+<table>
+  <tr><th>Path</th><th>Role</th></tr>
+  <tr><td><code>scripts/run_defect_pipeline.py</code></td><td>This orchestrator (the only script you normally run)</td></tr>
+  <tr><td><code>scripts/template_crop.py</code></td><td>Step 0: finds the good image inside a test image (OpenCV template matching) and crops around it. Also runnable alone: <code>python scripts/template_crop.py --target-input … --pre-process-template …</code></td></tr>
+  <tr><td><code>anomaly_clip_program/run.py</code></td><td>Step 1: AnomalyCLIP segmentation; settings in <code>configuration.py</code>; weights in <code>checkpoints/</code></td></tr>
+  <tr><td><code>scripts/inference.py</code></td><td>Step 2: AD-Copilot classification of candidate crops</td></tr>
+  <tr><td><code>dataset/25ex/{good,test}</code></td><td>Example good image and test images</td></tr>
+  <tr><td><code>results/test/</code></td><td>Default output folder (<code>pre_image/</code>, <code>defect_overlays/</code>, summaries, <code>run.py</code> output)</td></tr>
+  <tr><td><code>requirements.txt</code></td><td>Python dependencies</td></tr>
+</table>
+
+<h2>Usage</h2>
+<pre><code>python scripts/run_defect_pipeline.py \
+    --target-input dataset/25ex/test/C2_2031.bmp \
+    --good-image   dataset/25ex/good/C2__132.jpg</code></pre>
+
+<table>
+  <tr><th>Argument</th><th>Default</th><th>Purpose</th></tr>
+  <tr><td><code>--target-input</code></td><td>required</td><td>Test image(s)/folder(s); each is template-cropped first</td></tr>
+  <tr><td><code>--good-image</code></td><td>required</td><td>Defect-free reference: template for template_crop.py and reference for the VLM</td></tr>
+  <tr><td><code>--pre-process-method</code></td><td>TM_CCOEFF_NORMED</td><td>Template matching method (to template_crop.py)</td></tr>
+  <tr><td><code>--output-dir</code></td><td>results/test/pre_image</td><td>Where crops are saved (to template_crop.py)</td></tr>
+  <tr><td><code>--padding L T R B</code></td><td>10 10 0 0</td><td>Crop padding (to template_crop.py)</td></tr>
+  <tr><td><code>--results-dir</code></td><td><code>results/test</code></td><td>Output folder (shared with <code>run.py</code>)</td></tr>
+  <tr><td><code>--summary</code></td><td><code>&lt;results-dir&gt;/pipeline_summary_&lt;stem&gt;.json</code></td><td>JSON summary path (single target only)</td></tr>
+  <tr><td><code>--model-path</code></td><td><code>jiang-cc/AD-Copilot</code></td><td>VLM to use</td></tr>
+  <tr><td><code>--prompt</code></td><td>"Is this a defect of carton"</td><td>Question per candidate — edit for your product</td></tr>
+  <tr><td><code>--python</code></td><td>current interpreter</td><td>Interpreter for sub-scripts</td></tr>
+  <tr><td><code>--skip-preprocess</code></td><td>off</td><td>Don't run template_crop.py; reuse crops in <code>--output-dir</code></td></tr>
+  <tr><td><code>--skip-segmentation</code></td><td>off</td><td>Reuse crops already on disk</td></tr>
+  <tr><td><code>--skip-classify-candidates</code></td><td>off</td><td>Segment only</td></tr>
+  <tr><td><code>--dry-run</code></td><td>off</td><td>Print commands, do nothing</td></tr>
+  <tr><td><code>--verbose</code></td><td>off</td><td>Show <code>inference.py</code> output</td></tr>
+</table>
+<p>Exit codes: <code>0</code> ok · <code>1</code> some candidates failed (or segmentation failed) · <code>2</code> missing input/script.</p>
+
+<h2>Outputs</h2>
+<table>
+  <tr><th>File</th><th>Written by</th><th>Content</th></tr>
+  <tr><td><code>&lt;output-dir&gt;/&lt;stem&gt;_crop&lt;ext&gt;</code></td><td>template_crop.py</td><td>Template-cropped test images</td></tr>
+  <tr><td><code>pipeline_summary_&lt;crop stem&gt;.json</code></td><td>this script</td><td>Per-candidate <code>status</code>, VLM <code>output</code>, <code>is_defect</code>, <code>defect_id</code>, <code>box_xyxy</code>, overlay path</td></tr>
+  <tr><td><code>pipeline_summary_&lt;crop stem&gt;.inference.json</code></td><td>inference.py</td><td>Raw VLM answers</td></tr>
+  <tr><td><code>defect_overlays/&lt;crop stem&gt;.png</code></td><td>this script</td><td>Cropped image with red boxes on confirmed defects</td></tr>
+  <tr><td><code>segmented_defects_retangle/</code>, <code>segmented_defects_byShape/</code>, <code>segmentation_masks/</code>, <code>defect_crops.csv</code>, <code>image_scores.csv</code>, …</td><td>run.py</td><td>Segmentation results</td></tr>
+</table>
+
+<h2>Example summary entry</h2>
+<pre><code>{
+  "candidate": ".../segmented_defects_retangle/C2_2031_crop/defect_001.png",
+  "status": "ok",
+  "output": "Yes, the defect is related to the adhesive tape...",
+  "is_defect": true,
+  "defect_id": 1,
+  "box_xyxy": [1221, 324, 1572, 447]   // x_min, y_min, x_max, y_max
+}</code></pre>
+
+<h2>Things to watch out for</h2>
+<div class="card">
+<ul class="warn" style="margin:0;padding-left:20px">
+  <li><b>Target file names must be unique</b> (crops are saved by stem), and a template-match failure stops the pipeline.</li>
+  <li><b>Only <code>--input</code> / <code>--output</code> reach <code>run.py</code>.</b> Threshold, min-area, padding, device are set in <code>configuration.py</code> (or run <code>run.py</code> manually, then use <code>--skip-segmentation</code>).</li>
+  <li><b>Answer parsing is simple:</b> only a leading "Yes" counts. "There is a defect…" would be treated as <span class="no">not a defect</span>.</li>
+  <li><b>Default prompt says "carton"</b> and is leading; adapt it to your product.</li>
+  <li><b><code>--skip-segmentation</code> trusts old files</b> — stale crops in the same results folder get classified too.</li>
+  <li><b>Zero candidates ≠ normal.</b> The heatmap threshold is not calibrated.</li>
+  <li>If <code>inference.py</code> crashes before writing JSON, every candidate is marked <code>error</code> and the stderr tail is printed.</li>
+</ul>
+</div>
+
+<h2>Requirements</h2>
+<p>Everything is listed in <code>requirements.txt</code>: torch, torchvision, transformers 4.57.3, accelerate, qwen_vl_utils, numpy, Pillow, opencv-python, scipy, matplotlib, tqdm, ftfy, regex, thop, packaging. Optional: <code>flash-attn</code> (faster attention) and <code>timm</code>. You also need the AnomalyCLIP checkpoint, the <code>jiang-cc/AD-Copilot</code> weights (auto-downloaded) and, by default, a CUDA GPU. The orchestrator itself uses only the standard library and Pillow; the crop step needs OpenCV.</p>
+
+<h2>Troubleshooting</h2>
+<table>
+  <tr><th>Symptom</th><th>Likely cause / fix</th></tr>
+  <tr><td><code>ERROR: template_crop.py failed with exit code 1</code></td><td>Read the line above it: invalid path, template larger than the test image, or an undecodable file. The good image must be the same scale as (and smaller than) the test image.</td></tr>
+  <tr><td>Crop looks wrong / wrong region</td><td>Try another <code>--pre-process-method</code> (e.g. <code>TM_CCORR_NORMED</code>) or adjust <code>--padding</code>. Matching has no scale/rotation invariance.</td></tr>
+  <tr><td><code>ERROR: target images must have unique file names</code></td><td>Crops are saved by file stem; rename or split the runs.</td></tr>
+  <tr><td><code>ModuleNotFoundError: thop</code> (or another module)</td><td>Run <code>pip install -r requirements.txt</code> inside <code>master-proj-py312</code>.</td></tr>
+  <tr><td>CUDA out of memory / no GPU</td><td>AD-Copilot is a 7B model; use a GPU with enough memory, or run with <code>--skip-classify-candidates</code> to only segment.</td></tr>
+  <tr><td>"Found 0 defect candidate(s)"</td><td>Segmentation produced no region above threshold. This does not prove the image is good.</td></tr>
+  <tr><td>Want to rerun only part of it</td><td><code>--skip-preprocess</code>, <code>--skip-segmentation</code> and <code>--skip-classify-candidates</code> skip steps 0, 1 and 3.</td></tr>
+</table>
+
+</main>
+</body>
+</html>
