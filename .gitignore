@@ -26,6 +26,7 @@ huggingface/
 *.ckpt
 # The small AnomalyCLIP prompt checkpoint (~22 MB) is needed to run the demo, so keep it.
 *.pth
+*.pt
 !anomaly_clip_program/checkpoints/**/*.pth
 
 # ---- Local environment snapshots / tool state ----
